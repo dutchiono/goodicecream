@@ -63,8 +63,47 @@ jobs:
             grep -F "rollback candidate failed: Missing built file: /$icon" "$unpack/fail"
             mv "$unpack/removed-icon" "$unpack/prior/$icon"
           done
-          git rev-parse HEAD > "$bundle/REVISION"
-          (cd "$bundle"; sha256sum dist.tar.gz > SHA256SUMS; sha256sum -c SHA256SUMS)
+          revision="$(git rev-parse HEAD)"
+          printf '%s\n' "$revision" > "$bundle/REVISION"
+          digest="$(sha256sum "$bundle/dist.tar.gz" | cut -d' ' -f1)"
+          printf '%s  dist.tar.gz\n' "$digest" > "$bundle/SHA256SUMS"
+          mkdir "$unpack/prepare"
+          consume() {
+            python3 scripts/prepare-release.py --bundle "$1" --scratch-dir "$unpack/prepare" \
+              --rollback "$unpack/prior" --expected-revision "$2" --expected-sha256 "$3"
+          }
+          checked="$(consume "$bundle" "$revision" "$digest")"
+          diff -qr -- dist "$checked"
+          rm -rf -- "$checked"
+          negative() {
+            reason="$1"; shift
+            if consume "$@" >"$unpack/fail" 2>&1; then
+              echo 'Unsafe candidate archive unexpectedly passed'; exit 1
+            fi
+            grep -F "$reason" "$unpack/fail"
+            test -z "$(find "$unpack/prepare" -mindepth 1 -print -quit)"
+          }
+          bad_revision=0000000000000000000000000000000000000000
+          negative 'bundle revision does not match reviewed commit' "$bundle" "$bad_revision" "$digest"
+          mkdir "$unpack/bad-bundle"
+          cp "$bundle/"{REVISION,SHA256SUMS,dist.tar.gz} "$unpack/bad-bundle/"
+          printf 'unexpected mutation' >> "$unpack/bad-bundle/dist.tar.gz"
+          negative 'archive bytes do not match reviewed digest' "$unpack/bad-bundle" "$revision" "$digest"
+          python3 - "$unpack/bad-bundle/dist.tar.gz" <<'PY'
+          import io, sys, tarfile
+          body = b"synthetic fixture"
+          with tarfile.open(sys.argv[1], "w:gz") as t:
+              entry = tarfile.TarInfo("../escape")
+              entry.size = len(body)
+              t.addfile(entry, io.BytesIO(body))
+          PY
+          malicious_digest="$(sha256sum "$unpack/bad-bundle/dist.tar.gz" | cut -d' ' -f1)"
+          printf '%s  dist.tar.gz\n' "$malicious_digest" > "$unpack/bad-bundle/SHA256SUMS"
+          negative 'unsafe archive member path' "$unpack/bad-bundle" "$revision" "$malicious_digest"
+          test ! -e "$unpack/escape"
+          mv "$unpack/prior/pwa-512x512.png" "$unpack/removed-icon"
+          negative 'rollback candidate failed: Missing built file: /pwa-512x512.png' "$bundle" "$revision" "$digest"
+          mv "$unpack/removed-icon" "$unpack/prior/pwa-512x512.png"
           cat "$bundle/REVISION" "$bundle/SHA256SUMS"
       - name: Retain approved main candidate without deploying
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GOODICECREAM_RETAIN_REVIEWED_DIST == 'true'
