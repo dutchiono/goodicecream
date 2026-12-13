@@ -23,3 +23,5 @@ jobs:
       - run: npm ci
       - run: npm run test:characters
       - run: npm run build
+      - name: Smoke-test the built release on loopback
+        run: python3 scripts/check-release.py dist
