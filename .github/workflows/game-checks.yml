@@ -25,3 +25,38 @@ jobs:
       - run: npm run build
       - name: Smoke-test the built release on loopback
         run: python3 scripts/check-release.py dist
+      - name: Verify the exact candidate archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/goodicecream-release"
+          unpack="$(mktemp -d)"
+          trap 'rm -rf -- "$unpack"' EXIT
+          install -d -m 0755 "$bundle"
+          if [[ -n "$(find dist ! -type f ! -type d -print -quit)" ]]; then
+            echo 'Candidate contains nonregular files'; exit 1
+          fi
+          # Canonicalize transport metadata, not the site's file bytes.
+          pack() {
+            LC_ALL=C tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 \
+                --numeric-owner --mode='u+rwX,go+rX,go-w' -cf - -C dist . | gzip -n -9
+          }
+          pack > "$bundle/dist.tar.gz"
+          pack > "$unpack/repeat.tar.gz"
+          cmp "$bundle/dist.tar.gz" "$unpack/repeat.tar.gz"
+          install -d -m 0755 "$unpack/dist"
+          tar --no-same-owner --no-same-permissions -xzf "$bundle/dist.tar.gz" -C "$unpack/dist"
+          diff -qr -- dist "$unpack/dist"
+          python3 scripts/check-release.py "$unpack/dist"
+          git rev-parse HEAD > "$bundle/REVISION"
+          (cd "$bundle"; sha256sum dist.tar.gz > SHA256SUMS; sha256sum -c SHA256SUMS)
+          cat "$bundle/REVISION" "$bundle/SHA256SUMS"
+      - name: Retain approved main candidate without deploying
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GOODICECREAM_RETAIN_REVIEWED_DIST == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: goodicecream-review-${{ github.sha }}
+          path: ${{ runner.temp }}/goodicecream-release/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
