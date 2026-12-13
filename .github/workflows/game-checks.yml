@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           bundle="$RUNNER_TEMP/goodicecream-release"
-          unpack="$(mktemp -d)"
+          unpack="$(mktemp -d /tmp/goodicecream-ci.XXXXXX)"
           trap 'rm -rf -- "$unpack"' EXIT
           install -d -m 0755 "$bundle"
           if [[ -n "$(find dist ! -type f ! -type d -print -quit)" ]]; then
@@ -67,7 +67,7 @@ jobs:
           printf '%s\n' "$revision" > "$bundle/REVISION"
           digest="$(sha256sum "$bundle/dist.tar.gz" | cut -d' ' -f1)"
           printf '%s  dist.tar.gz\n' "$digest" > "$bundle/SHA256SUMS"
-          mkdir "$unpack/prepare"
+          install -d -m 0700 "$unpack/prepare"
           consume() {
             python3 scripts/prepare-release.py --bundle "$1" --scratch-dir "$unpack/prepare" \
               --rollback "$unpack/prior" --expected-revision "$2" --expected-sha256 "$3"
