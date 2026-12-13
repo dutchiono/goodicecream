@@ -76,8 +76,12 @@ def unpack_archive(payload, stage):
 
 def prepare(bundle, scratch, rollback, revision, digest):
     require(os.geteuid() != 0, "run the preflight as a dedicated, unprivileged account")
-    require(scratch.is_absolute() and scratch.resolve(strict=True) == scratch and scratch.is_dir(),
-            "choose an absolute real isolated scratch directory")
+    tmp = Path("/tmp").resolve(strict=True)
+    require(scratch.is_absolute() and scratch.resolve(strict=True) == scratch and scratch.is_dir()
+            and scratch != tmp and scratch.is_relative_to(tmp),
+            "choose an existing real private scratch subdirectory under /tmp")
+    require(scratch.stat().st_uid == os.geteuid() and not (scratch.stat().st_mode & 0o077),
+            "scratch must be owned by the operator with no group or world access")
     require(rollback.is_absolute() and rollback.resolve(strict=True) == rollback and rollback.is_dir(),
             "choose an absolute real independent rollback tree")
     require(not scratch.is_relative_to(rollback) and not rollback.is_relative_to(scratch),
