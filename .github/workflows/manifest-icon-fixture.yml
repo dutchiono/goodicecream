@@ -1,0 +1,57 @@
+name: Good Ice Cream manifest icon fixture
+on:
+  push:
+    branches: [fix/restore-manifest-icons]
+    paths:
+      - 'public/pwa-*.png'
+      - '.github/workflows/manifest-icon-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  icons:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/restore-manifest-icons'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:characters
+      - run: npm run build
+      - name: Check built manifest and icon dimensions
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, struct, zlib
+          from pathlib import Path
+
+          dist = Path("dist")
+          assert 'href="/manifest.webmanifest"' in (dist / "index.html").read_text()
+          manifest = json.loads((dist / "manifest.webmanifest").read_text())
+          expected = {"pwa-192x192.png": 192, "pwa-512x512.png": 512}
+          assert {icon["src"] for icon in manifest["icons"]} == set(expected)
+          for icon in manifest["icons"]:
+              size = expected[icon["src"]]
+              assert icon["sizes"] == f"{size}x{size}" and icon["type"] == "image/png"
+              path = dist / icon["src"]
+              image = path.read_bytes()
+              assert image.startswith(b"\x89PNG\r\n\x1a\n"), path
+              offset, kinds = 8, []
+              while offset < len(image):
+                  length = struct.unpack_from(">I", image, offset)[0]
+                  kind = image[offset+4:offset+8]
+                  end = offset+8+length
+                  payload = image[offset+8:end]
+                  assert zlib.crc32(kind+payload) == struct.unpack_from(">I", image, end)[0], path
+                  kinds.append(kind)
+                  if kind == b"IHDR":
+                      assert struct.unpack_from(">II", payload) == (size, size), path
+                  offset = end+4
+              assert offset == len(image) and kinds[0] == b"IHDR" and kinds[-1] == b"IEND" and b"IDAT" in kinds, path
+              print(f"{path}: valid {size}x{size} PNG at manifest URL")
+          PY
