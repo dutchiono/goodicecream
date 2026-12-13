@@ -119,9 +119,26 @@ def check(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dist", type=Path)
+    parser.add_argument("--rollback", type=Path, help="also verify the retained, independent rollback tree")
     args = parser.parse_args()
     try:
-        check(args.dist.resolve())
+        candidate = args.dist.resolve(strict=True)
+        rollback = None
+        if args.rollback is not None:
+            require(not args.dist.is_symlink() and not args.rollback.is_symlink(),
+                    "Use the exact candidate and retained trees, not release pointers")
+            rollback = args.rollback.resolve(strict=True)
+            require(not candidate.samefile(rollback)
+                    and not candidate.is_relative_to(rollback)
+                    and not rollback.is_relative_to(candidate),
+                    "Rollback must be a distinct, independent tree")
+        check(candidate)
+        if rollback is not None:
+            try:
+                check(rollback)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"rollback candidate failed: {error}") from error
+            print("Rollback smoke passed: retained homepage, character route, built assets, and manifest icons.")
     except (OSError, ValueError) as error:
         parser.exit(1, f"Release smoke check failed: {error}\n")
     print("Release smoke passed: homepage, character route, built assets, and manifest icons.")

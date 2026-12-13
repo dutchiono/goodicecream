@@ -48,6 +48,21 @@ jobs:
           tar --no-same-owner --no-same-permissions -xzf "$bundle/dist.tar.gz" -C "$unpack/dist"
           diff -qr -- dist "$unpack/dist"
           python3 scripts/check-release.py "$unpack/dist"
+          # A retained directory can be unhealthy even with a good homepage.
+          cp -a "$unpack/dist" "$unpack/prior"
+          python3 scripts/check-release.py "$unpack/dist" --rollback "$unpack/prior"
+          if python3 scripts/check-release.py "$unpack/dist" --rollback "$unpack/dist" >"$unpack/fail" 2>&1; then
+            echo 'Expected same-tree rollback rejection'; exit 1
+          fi
+          grep -F 'Rollback must be a distinct' "$unpack/fail"
+          for icon in pwa-192x192.png pwa-512x512.png; do
+            mv "$unpack/prior/$icon" "$unpack/removed-icon"
+            if python3 scripts/check-release.py "$unpack/dist" --rollback "$unpack/prior" >"$unpack/fail" 2>&1; then
+              echo 'Expected incomplete retained release rejection'; exit 1
+            fi
+            grep -F "rollback candidate failed: Missing built file: /$icon" "$unpack/fail"
+            mv "$unpack/removed-icon" "$unpack/prior/$icon"
+          done
           git rev-parse HEAD > "$bundle/REVISION"
           (cd "$bundle"; sha256sum dist.tar.gz > SHA256SUMS; sha256sum -c SHA256SUMS)
           cat "$bundle/REVISION" "$bundle/SHA256SUMS"
